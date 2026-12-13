@@ -1,0 +1,6 @@
+{
+  "appId": "com.uinka.suratkpi",
+  "appName": "Persuratan KPI UINKA",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
