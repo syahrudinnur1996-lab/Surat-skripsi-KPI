@@ -1,11 +1,38 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { supabase } from './lib/supabase.js';
 import html2pdf from 'html2pdf.js';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { FileText, CheckCircle, Clock, Printer, Download, User, BookOpen, Send, ShieldCheck, ArrowLeft, RefreshCw } from 'lucide-react';
 
+function OfficialLetterhead() {
+  return (
+    <div className="official-letterhead">
+      <img className="official-letterhead-logo" src="/logo-uinka.png" alt="Logo Universitas Islam An-Nadwah" />
+      <div className="official-letterhead-text">
+        <div className="letterhead-foundation">YAYASAN PENDIDIKAN DAN AMAL SOSIAL AN-NADWAH KUALA TUNGKAL</div>
+        <div className="letterhead-university">UNIVERSITAS ISLAM AN-NADWAH KUALA TUNGKAL</div>
+        <div>KOPERTAIS WILAYAH XIII JAMBI</div>
+        <div>STATUS TERAKREDITASI</div>
+        <div className="letterhead-faculty">FAKULTAS HUKUM DAN KOMUNIKASI ISLAM</div>
+        <div className="letterhead-study">PROGRAM STUDI KOMUNIKASI DAN PENYIARAN ISLAM</div>
+        <div className="letterhead-contact">Alamat: Jl. Kapten Pierre Tendean Telp/Fex. (0742) 22190 Kuala Tungkal – 36513</div>
+        <div className="letterhead-contact">Email: official@an-nadwah.ac.id | Web: an-nadwah.ac.id</div>
+      </div>
+      <div className="letterhead-rule" />
+    </div>
+  );
+}
+
 export default function App() {
+  const [session, setSession] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState('login');
+  const [authForm, setAuthForm] = useState({ loginId: '', email: '', password: '', nama: '', nim: '', ttl: '' });
+  const [authMessage, setAuthMessage] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
   const [activeTab, setActiveTab] = useState('mahasiswa');
   const [selectedLetterType, setSelectedLetterType] = useState(null);
   const [formData, setFormData] = useState({
@@ -36,32 +63,100 @@ export default function App() {
     judulDisetujui: ''
   });
 
-  const [submittedLetters, setSubmittedLetters] = useState([
-    {
-      id: 'REQ-001',
-      type: 'acc_pembimbing_proposal',
-      title: 'Pengajuan Pembimbing Proposal',
-      studentName: 'Ahmad Fauzi',
-      nim: '220101001',
-      date: '2026-06-01',
-      status: 'Pending',
-      dosen: '-',
-      data: { nama: 'Ahmad Fauzi', nim: '220101001', judulSkripsi: 'Strategi Komunikasi Dakwah di Era Digital' }
-    },
-    {
-      id: 'REQ-002',
-      type: 'acc_riset',
-      title: 'Surat Izin Riset & Penelitian (Paket Lengkap)',
-      studentName: 'Siti Rahma',
-      nim: '220101002',
-      date: '2026-06-02',
-      status: 'Approved',
-      dosen: 'Dr. H. M. Zaki, M.I.Kom.',
-      data: { nama: 'Siti Rahma', nim: '220101002', judulSkripsi: 'Media Sosial dan Perilaku Keagamaan Remaja' }
-    }
-  ]);
+  const [submittedLetters, setSubmittedLetters] = useState([]);
 
   const [generatedInstantLetter, setGeneratedInstantLetter] = useState(null);
+  const [selectedApprovalId, setSelectedApprovalId] = useState(null);
+  const [approvalForm, setApprovalForm] = useState({ namaDosen: '', nipyDosen: '', catatan: '', alasanPenolakan: '' });
+
+  const mapRequest = (row) => ({
+    id: row.id,
+    type: row.letter_type,
+    title: row.title,
+    studentName: row.student_name,
+    nim: row.student_nim,
+    date: row.created_at?.slice(0, 10),
+    status: row.status === 'approved' ? 'Approved' : row.status === 'rejected' ? 'Rejected' : row.status === 'issued' ? 'Issued' : 'Pending',
+    dosen: row.assigned_dosen || '-',
+    nipyDosen: row.assigned_nipy || '',
+    catatanAdmin: row.admin_note || row.rejection_reason || '',
+    data: row.form_data || {},
+  });
+
+  const loadRequests = async (currentProfile) => {
+    if (!currentProfile) return;
+    let query = supabase.from('letter_requests').select('*').order('created_at', { ascending: false });
+    if (currentProfile.role !== 'admin') query = query.eq('user_id', currentProfile.id);
+    const { data, error } = await query;
+    if (error) throw error;
+    setSubmittedLetters((data || []).map(mapRequest));
+  };
+
+  useEffect(() => {
+    let alive = true;
+    const initialize = async () => {
+      const { data: { session: currentSession } } = await supabase.auth.getSession();
+      if (!alive) return;
+      setSession(currentSession);
+      if (currentSession?.user) {
+        const { data: currentProfile, error } = await supabase.from('profiles').select('*').eq('id', currentSession.user.id).single();
+        if (!error && alive) {
+          setProfile(currentProfile);
+          setFormData(prev => ({ ...prev, nama: currentProfile.full_name || '', nim: currentProfile.nim || '', ttl: currentProfile.birth_info || '' }));
+          try { await loadRequests(currentProfile); } catch (e) { console.error('Gagal memuat pengajuan:', e); }
+        }
+      }
+      if (alive) setAuthLoading(false);
+    };
+    initialize();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (!nextSession) { setProfile(null); setSubmittedLetters([]); setActiveTab('mahasiswa'); }
+    });
+    return () => { alive = false; subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user) return;
+    let cancelled = false;
+    const refreshProfile = async () => {
+      const { data, error } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
+      if (!error && !cancelled) {
+        setProfile(data);
+        setFormData(prev => ({ ...prev, nama: data.full_name || '', nim: data.nim || '', ttl: data.birth_info || '' }));
+        try { await loadRequests(data); } catch (e) { console.error(e); }
+      }
+    };
+    refreshProfile();
+    return () => { cancelled = true; };
+  }, [session?.user?.id]);
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault(); setAuthBusy(true); setAuthMessage('');
+    try {
+      if (authMode === 'register') {
+        const { data, error } = await supabase.auth.signUp({
+          email: authForm.email.trim().toLowerCase(),
+          password: authForm.password,
+          options: { data: { full_name: authForm.nama.trim(), nim: authForm.nim.trim(), birth_info: authForm.ttl.trim() } }
+        });
+        if (error) throw error;
+        setAuthMessage(data.session ? 'Registrasi berhasil. Silakan masuk.' : 'Registrasi berhasil. Periksa email untuk konfirmasi akun, lalu login.');
+        setAuthMode('login');
+      } else {
+        const { data, error } = await supabase.functions.invoke('login-with-id', { body: { login_id: authForm.loginId.trim(), password: authForm.password } });
+        if (error) throw error;
+        if (!data?.access_token || !data?.refresh_token) throw new Error(data?.error || 'ID pengguna atau password tidak sesuai.');
+        const { error: setError } = await supabase.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
+        if (setError) throw setError;
+        setAuthMessage('Login berhasil.');
+      }
+    } catch (error) {
+      setAuthMessage(error.message || 'Terjadi kesalahan autentikasi.');
+    } finally { setAuthBusy(false); }
+  };
+
+  const handleLogout = async () => { await supabase.auth.signOut(); setProfile(null); setSession(null); setSubmittedLetters([]); };
 
   const letterTypes = [
     {
@@ -119,43 +214,45 @@ export default function App() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const selected = letterTypes.find(l => l.id === selectedLetterType);
-    if (!selected) return;
-
+    if (!selected || !profile) return;
+    const payload = {
+      user_id: session.user.id,
+      letter_type: selected.id,
+      title: selected.name,
+      category: selected.category,
+      student_name: profile.full_name,
+      student_nim: profile.nim,
+      form_data: { ...formData, nama: profile.full_name, nim: profile.nim, ttl: profile.birth_info || formData.ttl },
+      status: selected.category === 'otomatis' ? 'issued' : 'pending',
+    };
+    const { data: saved, error } = await supabase.from('letter_requests').insert(payload).select('*').single();
+    if (error) { alert(`Pengajuan belum tersimpan: ${error.message}`); return; }
     if (selected.category === 'otomatis') {
-      setGeneratedInstantLetter({
-        type: selectedLetterType,
-        title: selected.name,
-        data: { ...formData },
-        date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-      });
+      setGeneratedInstantLetter({ type: selectedLetterType, title: selected.name, data: payload.form_data, date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) });
     } else {
-      const newReq = {
-        id: `REQ-00${submittedLetters.length + 1}`,
-        type: selectedLetterType,
-        title: selected.name,
-        studentName: formData.nama || 'Mahasiswa KPI',
-        nim: formData.nim || '220101XXX',
-        date: new Date().toISOString().split('T')[0],
-        status: 'Pending',
-        dosen: 'Menunggu Penugasan Kaprodi',
-        data: { ...formData }
-      };
-      setSubmittedLetters([newReq, ...submittedLetters]);
-      alert('Pengajuan surat berhasil dikirim ke Kaprodi untuk diproses & di-ACC!');
+      setSubmittedLetters(prev => [mapRequest(saved), ...prev]);
+      alert('Pengajuan surat berhasil disimpan dan dikirim ke Kaprodi.');
       setSelectedLetterType(null);
     }
   };
 
-  const handleApprove = (id) => {
-    setSubmittedLetters(prev => prev.map(item => {
-      if (item.id === id) {
-        return { ...item, status: 'Approved', dosen: 'Dr. H. Fulan, M.S.I.' };
-      }
-      return item;
-    }));
+  const handleApprove = async (id) => {
+    if (!approvalForm.namaDosen.trim()) { alert('Nama dosen pembimbing wajib diisi sebelum menyetujui pengajuan.'); return; }
+    const { data, error } = await supabase.from('letter_requests').update({ status: 'approved', assigned_dosen: approvalForm.namaDosen.trim(), assigned_nipy: approvalForm.nipyDosen.trim(), admin_note: approvalForm.catatan.trim(), processed_at: new Date().toISOString() }).eq('id', id).select('*').single();
+    if (error) { alert(`Persetujuan gagal disimpan: ${error.message}`); return; }
+    setSubmittedLetters(prev => prev.map(item => item.id === id ? mapRequest(data) : item));
+    setSelectedApprovalId(null); setApprovalForm({ namaDosen: '', nipyDosen: '', catatan: '', alasanPenolakan: '' });
+  };
+
+  const handleReject = async (id) => {
+    if (!approvalForm.alasanPenolakan.trim()) { alert('Alasan penolakan wajib diisi agar mahasiswa mengetahui perbaikannya.'); return; }
+    const { data, error } = await supabase.from('letter_requests').update({ status: 'rejected', rejection_reason: approvalForm.alasanPenolakan.trim(), processed_at: new Date().toISOString() }).eq('id', id).select('*').single();
+    if (error) { alert(`Penolakan gagal disimpan: ${error.message}`); return; }
+    setSubmittedLetters(prev => prev.map(item => item.id === id ? mapRequest(data) : item));
+    setSelectedApprovalId(null); setApprovalForm({ namaDosen: '', nipyDosen: '', catatan: '', alasanPenolakan: '' });
   };
 
   const getPdfFileName = () => {
@@ -234,6 +331,28 @@ export default function App() {
     window.print();
   };
 
+  if (authLoading) return <div className="min-h-screen flex items-center justify-center text-emerald-800">Memuat akun Persuratan KPI UINKA...</div>;
+  if (!session || !profile) return (
+    <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6 border border-emerald-100">
+        <div className="text-center mb-6"><img src="/logo-uinka.png" alt="Logo UINKA" className="w-24 h-24 object-contain mx-auto mb-3"/><h1 className="text-xl font-bold text-emerald-900">Persuratan KPI UINKA</h1><p className="text-xs text-gray-500">Fakultas Hukum dan Komunikasi Islam</p></div>
+        <div className="flex rounded-lg bg-gray-100 p-1 mb-5"><button type="button" onClick={() => {setAuthMode('login');setAuthMessage('')}} className={`flex-1 py-2 rounded-md text-sm font-semibold ${authMode==='login'?'bg-white shadow text-emerald-800':'text-gray-500'}`}>Login</button><button type="button" onClick={() => {setAuthMode('register');setAuthMessage('')}} className={`flex-1 py-2 rounded-md text-sm font-semibold ${authMode==='register'?'bg-white shadow text-emerald-800':'text-gray-500'}`}>Registrasi Mahasiswa</button></div>
+        <form onSubmit={handleAuthSubmit} className="space-y-3">
+          {authMode==='register' ? <>
+            <label className="block text-xs font-semibold text-gray-700">Nama lengkap<input required value={authForm.nama} onChange={e=>setAuthForm(v=>({...v,nama:e.target.value}))} className="w-full mt-1 border rounded-lg px-3 py-2" placeholder="Nama sesuai identitas"/></label>
+            <label className="block text-xs font-semibold text-gray-700">NIM<input required value={authForm.nim} onChange={e=>setAuthForm(v=>({...v,nim:e.target.value}))} className="w-full mt-1 border rounded-lg px-3 py-2" placeholder="Nomor Induk Mahasiswa"/></label>
+            <label className="block text-xs font-semibold text-gray-700">Tempat, tanggal lahir<input required value={authForm.ttl} onChange={e=>setAuthForm(v=>({...v,ttl:e.target.value}))} className="w-full mt-1 border rounded-lg px-3 py-2" placeholder="Contoh: Kuala Tungkal, 10 Januari 2004"/></label>
+            <label className="block text-xs font-semibold text-gray-700">Email aktif untuk konfirmasi dan pemulihan akun<input type="email" required value={authForm.email} onChange={e=>setAuthForm(v=>({...v,email:e.target.value}))} className="w-full mt-1 border rounded-lg px-3 py-2" placeholder="nama@email.com"/></label>
+          </> : <label className="block text-xs font-semibold text-gray-700">NIM mahasiswa atau username admin<input required value={authForm.loginId} onChange={e=>setAuthForm(v=>({...v,loginId:e.target.value}))} className="w-full mt-1 border rounded-lg px-3 py-2" placeholder="NIM atau KPIUINKA"/></label>}
+          <label className="block text-xs font-semibold text-gray-700">Password<input type="password" required minLength={8} value={authForm.password} onChange={e=>setAuthForm(v=>({...v,password:e.target.value}))} className="w-full mt-1 border rounded-lg px-3 py-2" placeholder="Minimal 8 karakter"/></label>
+          {authMessage && <p className="text-xs rounded-lg bg-emerald-50 text-emerald-800 p-3">{authMessage}</p>}
+          <button disabled={authBusy} className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold py-3 rounded-lg">{authBusy?'Memproses...':authMode==='login'?'Masuk':'Buat akun mahasiswa'}</button>
+        </form>
+        <p className="text-[11px] text-gray-500 mt-4">Akun admin dibuat dan diberi hak akses melalui Supabase oleh pengelola. Registrasi publik hanya membuat akun mahasiswa.</p>
+      </div>
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-gray-100 flex flex-col font-sans">
       {/* Top Header */}
@@ -245,7 +364,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-lg font-bold">Sistem Persuratan Akademik KPI</h1>
-              <p className="text-xs text-emerald-200">Universitas Islam An-Nadwah (UINKA) Kuala Tungkal</p>
+              <p className="text-xs text-emerald-200">{profile.full_name} · {profile.role === 'admin' ? 'Administrator' : `NIM ${profile.nim}`}</p>
             </div>
           </div>
           <div className="flex bg-emerald-900 rounded-lg p-1 border border-emerald-700">
@@ -255,12 +374,13 @@ export default function App() {
             >
               Portal Mahasiswa
             </button>
-            <button
+            {profile.role === 'admin' && <button
               onClick={() => { setActiveTab('admin'); setGeneratedInstantLetter(null); setSelectedLetterType(null); }}
               className={`px-4 py-2 rounded-md text-sm font-medium transition ${activeTab === 'admin' ? 'bg-white text-emerald-900 shadow' : 'text-emerald-100 hover:text-white'}`}
             >
               Portal Kaprodi / Admin
-            </button>
+            </button>}
+            <button onClick={handleLogout} className="px-3 py-2 rounded-md text-sm text-white hover:bg-emerald-700">Keluar</button>
           </div>
         </div>
       </header>
@@ -281,7 +401,7 @@ export default function App() {
                       <h3 className="font-semibold text-emerald-900 text-sm mb-1 flex items-center">
                         <CheckCircle className="w-4 h-4 mr-1.5 text-emerald-600" /> Surat Otomatis (Instan Terbit)
                       </h3>
-                      <p className="text-xs text-emerald-700">Tanpa kop surat resmi, penanggalan Kuala Tungkal di kanan atas, langsung cetak/download saat itu juga.</p>
+                      <p className="text-xs text-emerald-700">Menggunakan kop resmi universitas dan identitas Fakultas Hukum dan Komunikasi Islam serta Program Studi KPI.</p>
                     </div>
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                       <h3 className="font-semibold text-blue-900 text-sm mb-1 flex items-center">
@@ -290,6 +410,11 @@ export default function App() {
                       <p className="text-xs text-blue-700">Menggunakan kop resmi universitas, memerlukan persetujuan dan pengisian dosen pembimbing oleh Kaprodi.</p>
                     </div>
                   </div>
+                </div>
+
+                <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
+                  <h3 className="font-bold text-gray-800 mb-3">Riwayat Pengajuan Saya</h3>
+                  {submittedLetters.length === 0 ? <p className="text-xs text-gray-500">Belum ada pengajuan surat.</p> : <div className="space-y-3">{submittedLetters.map(item => <div key={item.id} className="border-b last:border-0 pb-3 last:pb-0 flex flex-col sm:flex-row sm:justify-between gap-2"><div><p className="text-sm font-semibold text-gray-800">{item.title}</p><p className="text-xs text-gray-500">{item.date || '-'} · {item.id}</p>{item.catatanAdmin && <p className="text-xs text-red-700 mt-1">Catatan admin: {item.catatanAdmin}</p>}</div><span className={`text-xs font-bold rounded-full px-3 py-1 h-fit ${item.status==='Approved' || item.status==='Issued' ? 'bg-emerald-100 text-emerald-800' : item.status==='Rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>{item.status==='Approved'?'Disetujui':item.status==='Issued'?'Terbit':item.status==='Rejected'?'Ditolak':'Menunggu'}</span></div>)}</div>}
                 </div>
 
                 <h3 className="text-lg font-bold text-gray-800 mb-4">Daftar Layanan Surat</h3>
@@ -345,7 +470,8 @@ export default function App() {
                 </div>
 
                 <div className="bg-white rounded-xl shadow-lg p-8 sm:p-12 print-area max-w-3xl mx-auto text-gray-900 leading-relaxed text-sm">
-                  {/* INSTANT LETTER TEMPLATES (NO KOP, KUALA TUNGKAL RIGHT) */}
+                  {/* Kop surat resmi universitas dan identitas Fakultas/Program Studi */}
+                  <OfficialLetterhead />
                   {generatedInstantLetter.type === 'pembimbing_1' && (
                     <div>
                       <div className="text-right mb-6">
@@ -378,7 +504,7 @@ export default function App() {
                             <tr><td>Tempat, Tanggal Lahir</td><td>:</td><td>{generatedInstantLetter.data.ttl || '.............................................'}</td></tr>
                             <tr><td>Nim</td><td>:</td><td>{generatedInstantLetter.data.nim || '.............................................'}</td></tr>
                             <tr><td>Program Studi</td><td>:</td><td>Komunikasi dan Penyiaran Islam (KPI)</td></tr>
-                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi</td></tr>
+                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi Islam</td></tr>
                             <tr><td>Tahun Akademik</td><td>:</td><td>{generatedInstantLetter.data.tahunAkademik || '.............................................'}</td></tr>
                           </tbody>
                         </table>
@@ -428,7 +554,7 @@ export default function App() {
                             <tr><td>Tempat, Tanggal Lahir</td><td>:</td><td>{generatedInstantLetter.data.ttl || '.............................................'}</td></tr>
                             <tr><td>Nim</td><td>:</td><td>{generatedInstantLetter.data.nim || '.............................................'}</td></tr>
                             <tr><td>Program Studi</td><td>:</td><td>Komunikasi dan Penyiaran Islam (KPI)</td></tr>
-                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi</td></tr>
+                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi Islam</td></tr>
                             <tr><td>Tahun Akademik</td><td>:</td><td>{generatedInstantLetter.data.tahunAkademik || '.............................................'}</td></tr>
                           </tbody>
                         </table>
@@ -478,7 +604,7 @@ export default function App() {
                             <tr><td>Tempat, Tanggal Lahir</td><td>:</td><td>{generatedInstantLetter.data.ttl || '.............................................'}</td></tr>
                             <tr><td>Nim</td><td>:</td><td>{generatedInstantLetter.data.nim || '.............................................'}</td></tr>
                             <tr><td>Program Studi</td><td>:</td><td>Komunikasi dan Penyiaran Islam (KPI)</td></tr>
-                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi</td></tr>
+                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi Islam</td></tr>
                             <tr><td>Tahun Akademik</td><td>:</td><td>{generatedInstantLetter.data.tahunAkademik || '.............................................'}</td></tr>
                             <tr><td>Judul Skripsi</td><td>:</td><td><strong>{generatedInstantLetter.data.judulSkripsi || '.............................................'}</strong></td></tr>
                             <tr><td>Dosen Pembimbing</td><td>:</td><td>{generatedInstantLetter.data.namaDosenPembimbing || '.............................................'} (NIPY. {generatedInstantLetter.data.nipyDosen || '...'})</td></tr>
@@ -537,7 +663,7 @@ export default function App() {
                             <tr><td>Tempat, Tanggal Lahir</td><td>:</td><td>{generatedInstantLetter.data.ttl || '.............................................'}</td></tr>
                             <tr><td>Nim</td><td>:</td><td>{generatedInstantLetter.data.nim || '.............................................'}</td></tr>
                             <tr><td>Program Studi</td><td>:</td><td>Komunikasi dan Penyiaran Islam (KPI)</td></tr>
-                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi</td></tr>
+                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi Islam</td></tr>
                             <tr><td>Tahun Akademik</td><td>:</td><td>{generatedInstantLetter.data.tahunAkademik || '.............................................'}</td></tr>
                           </tbody>
                         </table>
@@ -595,7 +721,7 @@ export default function App() {
                             <tr><td>Tempat, Tanggal Lahir</td><td>:</td><td>{generatedInstantLetter.data.ttl || '.............................................'}</td></tr>
                             <tr><td>Nim</td><td>:</td><td>{generatedInstantLetter.data.nim || '.............................................'}</td></tr>
                             <tr><td>Program Studi</td><td>:</td><td>Komunikasi dan Penyiaran Islam (KPI)</td></tr>
-                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi</td></tr>
+                            <tr><td>Fakultas</td><td>:</td><td>Hukum dan Komunikasi Islam</td></tr>
                             <tr><td>Tahun Akademik</td><td>:</td><td>{generatedInstantLetter.data.tahunAkademik || '.............................................'}</td></tr>
                           </tbody>
                         </table>
@@ -926,36 +1052,31 @@ export default function App() {
                 Daftar Pengajuan Masuk
               </div>
               <div className="divide-y">
-                {submittedLetters.map((item) => (
-                  <div key={item.id} className="p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <div>
-                      <div className="flex items-center space-x-2 mb-1">
+                {submittedLetters.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-gray-500">Belum ada pengajuan surat.</div>
+                ) : submittedLetters.map((item) => (
+                  <div key={item.id} className="p-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
                         <span className="text-xs font-bold bg-gray-100 text-gray-700 px-2 py-0.5 rounded">{item.id}</span>
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                          item.status === 'Approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                          item.status === 'Approved' ? 'bg-emerald-100 text-emerald-800' : item.status === 'Rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
                         }`}>
-                          {item.status}
+                          {item.status === 'Approved' ? 'Disetujui' : item.status === 'Rejected' ? 'Ditolak' : 'Menunggu pemeriksaan'}
                         </span>
                       </div>
                       <h4 className="font-bold text-gray-900 text-sm">{item.title}</h4>
-                      <p className="text-xs text-gray-600 mt-1">
-                        Mahasiswa: <strong className="text-gray-900">{item.studentName}</strong> ({item.nim}) | Tanggal: {item.date}
-                      </p>
-                      <p className="text-xs text-emerald-700 mt-0.5">
-                        Dosen Pembimbing: <strong>{item.dosen}</strong>
-                      </p>
+                      <p className="text-xs text-gray-600 mt-1">Mahasiswa: <strong className="text-gray-900">{item.studentName}</strong> ({item.nim}) | Tanggal: {item.date}</p>
+                      {item.data?.judulSkripsi && <p className="text-xs text-gray-600 mt-1">Judul: {item.data.judulSkripsi}</p>}
+                      {item.status === 'Approved' && <p className="text-xs text-emerald-700 mt-1">Dosen: <strong>{item.dosen}</strong>{item.nipyDosen ? ` (NIPY. ${item.nipyDosen})` : ''}</p>}
+                      {item.catatanAdmin && <p className={`text-xs mt-1 ${item.status === 'Rejected' ? 'text-red-700' : 'text-gray-600'}`}>Catatan admin: {item.catatanAdmin}</p>}
                     </div>
-                    <div className="flex items-center space-x-2">
+                    <div className="flex-shrink-0">
                       {item.status === 'Pending' ? (
-                        <button
-                          onClick={() => handleApprove(item.id)}
-                          className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-lg transition"
-                        >
-                          ACC & Tetapkan Dosen
-                        </button>
+                        <button onClick={() => { setSelectedApprovalId(item.id); setApprovalForm({ namaDosen: '', nipyDosen: '', catatan: '', alasanPenolakan: '' }); }} className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-lg">Periksa Pengajuan</button>
                       ) : (
-                        <span className="text-xs text-emerald-700 font-semibold flex items-center">
-                          <ShieldCheck className="w-4 h-4 mr-1 text-emerald-600" /> Disetujui
+                        <span className={`text-xs font-semibold flex items-center ${item.status === 'Rejected' ? 'text-red-700' : 'text-emerald-700'}`}>
+                          <ShieldCheck className="w-4 h-4 mr-1" /> {item.status === 'Rejected' ? 'Pengajuan ditolak' : 'Sudah disetujui'}
                         </span>
                       )}
                     </div>
@@ -963,6 +1084,37 @@ export default function App() {
                 ))}
               </div>
             </div>
+
+            {selectedApprovalId && (() => {
+              const request = submittedLetters.find(item => item.id === selectedApprovalId);
+              if (!request) return null;
+              return (
+                <div className="fixed inset-0 z-50 bg-black/50 p-4 flex items-center justify-center no-print">
+                  <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6">
+                    <div className="flex justify-between items-start gap-4 mb-4">
+                      <div><h4 className="text-lg font-bold text-gray-900">Pemeriksaan Pengajuan</h4><p className="text-xs text-gray-500">{request.id} · {request.studentName} · NIM {request.nim}</p></div>
+                      <button onClick={() => setSelectedApprovalId(null)} className="text-gray-500 text-xl" aria-label="Tutup">×</button>
+                    </div>
+                    <div className="rounded-lg bg-gray-50 p-3 mb-4 text-sm">
+                      <p className="font-semibold">{request.title}</p>
+                      <p className="text-gray-600 mt-1">Judul/keperluan: {request.data?.judulSkripsi || 'Tidak dicantumkan'}</p>
+                    </div>
+                    <div className="space-y-3">
+                      <div><label className="block text-xs font-semibold mb-1">Nama dosen pembimbing (wajib untuk ACC)</label><input value={approvalForm.namaDosen} onChange={e => setApprovalForm(v => ({ ...v, namaDosen: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Nama dan gelar dosen" /></div>
+                      <div><label className="block text-xs font-semibold mb-1">NIPY dosen</label><input value={approvalForm.nipyDosen} onChange={e => setApprovalForm(v => ({ ...v, nipyDosen: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Nomor induk pegawai yayasan" /></div>
+                      <div><label className="block text-xs font-semibold mb-1">Catatan pemeriksaan (opsional)</label><textarea value={approvalForm.catatan} onChange={e => setApprovalForm(v => ({ ...v, catatan: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" rows="2" placeholder="Catatan untuk arsip atau mahasiswa" /></div>
+                      <div className="border-t pt-3"><label className="block text-xs font-semibold mb-1">Alasan penolakan (wajib jika menolak)</label><textarea value={approvalForm.alasanPenolakan} onChange={e => setApprovalForm(v => ({ ...v, alasanPenolakan: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" rows="2" placeholder="Jelaskan dokumen atau data yang perlu diperbaiki" /></div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2 mt-5">
+                      <button onClick={() => handleApprove(request.id)} className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm rounded-lg px-4 py-3">Setujui & Simpan</button>
+                      <button onClick={() => handleReject(request.id)} className="flex-1 bg-red-600 hover:bg-red-700 text-white font-semibold text-sm rounded-lg px-4 py-3">Tolak Pengajuan</button>
+                      <button onClick={() => setSelectedApprovalId(null)} className="sm:w-auto bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-sm rounded-lg px-4 py-3">Batal</button>
+                    </div>
+                    <p className="text-[11px] text-amber-700 mt-3">Catatan: perubahan pada tahap ini masih tersimpan sementara di perangkat/browser. Sinkronisasi Supabase akan dikerjakan pada tahap database.</p>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </main>

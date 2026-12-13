@@ -112,3 +112,53 @@ footer { color: #64748b !important; }
   main { padding-left: 14px !important; padding-right: 14px !important; }
   .print-area { padding: 18px !important; min-height: 0; }
 }
+
+/* Kop surat resmi Universitas Islam An-Nadwah untuk semua pratinjau surat. */
+.official-letterhead {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 31mm;
+  padding-bottom: 7px;
+  margin-bottom: 18px;
+  color: #111 !important;
+  font-family: "Times New Roman", Times, serif !important;
+  text-align: center;
+  line-height: 1.12;
+}
+.official-letterhead-logo {
+  flex: 0 0 27mm;
+  width: 27mm;
+  height: 25mm;
+  object-fit: contain;
+}
+.official-letterhead-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 8.2pt;
+  color: #111 !important;
+}
+.letterhead-foundation { font-size: 7.6pt; font-weight: 600; }
+.letterhead-university { font-size: 10.2pt; font-weight: 800; }
+.letterhead-faculty { font-size: 8.5pt; font-weight: 700; margin-top: 1px; }
+.letterhead-study { font-size: 8pt; font-weight: 700; }
+.letterhead-contact { font-size: 7pt; }
+.letterhead-rule {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  border-top: 1.5px solid #111;
+  border-bottom: 1px solid #111;
+}
+.print-area {
+  font-family: "Times New Roman", Times, serif !important;
+  font-size: 11pt !important;
+}
+.print-area table { font-family: inherit; }
+@media print {
+  .official-letterhead { break-inside: avoid; page-break-inside: avoid; }
+}
