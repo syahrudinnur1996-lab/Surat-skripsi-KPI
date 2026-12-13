@@ -1,0 +1,271 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pemulihan Kata Sandi - Persuratan KPI UINKA</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: Arial, sans-serif;
+      background: #f1f5f9;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 420px;
+      padding: 30px 24px;
+      background: white;
+      border-radius: 14px;
+      box-shadow: 0 5px 25px rgba(0,0,0,.08);
+    }
+
+    h2 {
+      text-align: center;
+      color: #14532d;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      text-align: center;
+      color: #64748b;
+      line-height: 1.5;
+      font-size: 14px;
+      margin-bottom: 25px;
+    }
+
+    label {
+      display: block;
+      margin: 15px 0 7px;
+      font-weight: bold;
+      font-size: 14px;
+    }
+
+    input {
+      width: 100%;
+      padding: 13px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 16px;
+    }
+
+    button {
+      width: 100%;
+      margin-top: 22px;
+      padding: 14px;
+      border: none;
+      border-radius: 8px;
+      color: white;
+      background: #166534;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .6;
+      cursor: not-allowed;
+    }
+
+    #message {
+      margin-top: 18px;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 14px;
+      line-height: 1.5;
+      display: none;
+    }
+
+    .success {
+      display: block !important;
+      color: #166534;
+      background: #dcfce7;
+    }
+
+    .error {
+      display: block !important;
+      color: #991b1b;
+      background: #fee2e2;
+    }
+
+    .footer {
+      margin-top: 25px;
+      text-align: center;
+      font-size: 12px;
+      color: #64748b;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h2>Persuratan KPI UINKA</h2>
+
+    <p class="subtitle">
+      Pemulihan Kata Sandi<br>
+      Silakan buat kata sandi baru untuk akun Anda.
+    </p>
+
+    <form id="resetForm">
+      <label for="password">Kata Sandi Baru</label>
+      <input
+        type="password"
+        id="password"
+        minlength="8"
+        autocomplete="new-password"
+        placeholder="Minimal 8 karakter"
+        required
+      >
+
+      <label for="confirmPassword">Konfirmasi Kata Sandi</label>
+      <input
+        type="password"
+        id="confirmPassword"
+        minlength="8"
+        autocomplete="new-password"
+        placeholder="Ulangi kata sandi baru"
+        required
+      >
+
+      <button type="submit" id="submitButton">
+        Simpan Kata Sandi Baru
+      </button>
+    </form>
+
+    <div id="message" role="status"></div>
+
+    <div class="footer">
+      Program Studi Komunikasi dan Penyiaran Islam<br>
+      Universitas Islam An-Nadwah Kuala Tungkal
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL =
+      "https://buuavqafqbhuowefgjzf.supabase.co";
+
+    const SUPABASE_KEY =
+      "sb_publishable_ImTuaihZBiwGyc5_Cvi3sQ_o9S6XLwL";
+
+    const client = window.supabase.createClient(
+      SUPABASE_URL,
+      SUPABASE_KEY,
+      {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      }
+    );
+
+    const form = document.getElementById("resetForm");
+    const button = document.getElementById("submitButton");
+    const message = document.getElementById("message");
+
+    function showMessage(text, type) {
+      message.textContent = text;
+      message.className = type;
+    }
+
+    async function checkRecoverySession() {
+      try {
+        const { data, error } = await client.auth.getSession();
+
+        if (error || !data.session) {
+          showMessage(
+            "Tautan pemulihan tidak valid atau sudah kedaluwarsa. Silakan minta tautan pemulihan baru.",
+            "error"
+          );
+          button.disabled = true;
+        }
+      } catch (error) {
+        showMessage(
+          "Gagal memeriksa tautan pemulihan. Silakan coba kembali.",
+          "error"
+        );
+        button.disabled = true;
+      }
+    }
+
+    form.addEventListener("submit", async function(event) {
+      event.preventDefault();
+
+      const password =
+        document.getElementById("password").value;
+
+      const confirmPassword =
+        document.getElementById("confirmPassword").value;
+
+      if (password.length < 8) {
+        showMessage(
+          "Kata sandi minimal 8 karakter.",
+          "error"
+        );
+        return;
+      }
+
+      if (password !== confirmPassword) {
+        showMessage(
+          "Konfirmasi kata sandi tidak sama.",
+          "error"
+        );
+        return;
+      }
+
+      button.disabled = true;
+      button.textContent = "Menyimpan...";
+
+      try {
+        const { data: sessionData, error: sessionError } =
+          await client.auth.getSession();
+
+        if (sessionError || !sessionData.session) {
+          throw new Error(
+            "Sesi pemulihan tidak tersedia. Silakan minta tautan baru."
+          );
+        }
+
+        const { error } = await client.auth.updateUser({
+          password: password
+        });
+
+        if (error) throw error;
+
+        await client.auth.signOut();
+
+        form.style.display = "none";
+
+        showMessage(
+          "Kata sandi berhasil diperbarui. Silakan kembali ke aplikasi Persuratan KPI UINKA dan masuk menggunakan kata sandi baru.",
+          "success"
+        );
+
+      } catch (error) {
+        showMessage(
+          error.message || "Terjadi kesalahan. Silakan coba kembali.",
+          "error"
+        );
+
+        button.disabled = false;
+        button.textContent = "Simpan Kata Sandi Baru";
+      }
+    });
+
+    checkRecoverySession();
+  </script>
+</body>
+</html>
